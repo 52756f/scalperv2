@@ -3,7 +3,12 @@
 // then evaluates on 2026-11-10 … 2026-12-03: calibration of P(no further rise) and the leader bracket in the scalper band.
 import { sql, closeDb } from '../lib/db.mjs';
 import { dayStates, riseBucket, lookup, loadTable, bracketProb } from '../lib/nowcast.mjs';
-const STATIONS = { ZBAA: 'Beijing', ZSPD: 'Shanghai' }, MONTH = 11, TEST_FROM = '2026-11-10', TZ = 480;
+// Usage: node research/build-nowcast.mjs [month …]  — default 11 (with test on Nov 10 – Dec 3, 2026). Other months: trained on all
+// history up to today, no test (for live use).
+const STATIONS = { ZBAA: 'Beijing', ZSPD: 'Shanghai' }, TZ = 480;
+const MONTHS = process.argv.slice(2).map(Number).filter(Boolean);
+for (const MONTH of MONTHS.length ? MONTHS : [11]) {
+const TEST_FROM = MONTH === 11 ? '2026-11-10' : new Date().toISOString().slice(0, 10), EVAL = MONTH === 11;
 const WIN = { Beijing: [847, 1020], Shanghai: [690, 840] };
 
 for (const icao of Object.keys(STATIONS)) {
@@ -11,7 +16,7 @@ for (const icao of Object.keys(STATIONS)) {
   const days = dayStates(obs, TZ), cnt = new Map();
   for (const [ymd, d] of days) {
     const m = Number(ymd.slice(5, 7));
-    if (ymd >= TEST_FROM || !d.complete || Math.abs(m - MONTH) > 1) continue;
+    if (ymd >= TEST_FROM || !d.complete || Math.min(Math.abs(m - MONTH), 12 - Math.abs(m - MONTH)) > 1) continue;
     for (const x of d.list) {
       const b = riseBucket(d.finalMax - x.M);
       for (const k of [`${x.min}|${x.gap}|${x.trend}`, `${x.min}|${x.gap}|-9`, `${x.min}|-1|-9`]) { const c = cnt.get(k) ?? [0, 0, 0, 0]; c[b]++; cnt.set(k, c); }
@@ -24,13 +29,14 @@ for (const icao of Object.keys(STATIONS)) {
   const table = await loadTable(icao, MONTH);
 
   // Readable excerpt: P(no further rise) by hour, gap 0 (currently at the max), any trend.
-  console.log(`\n=== ${STATIONS[icao]} (${icao}), Training Okt–Dez 2018–2025 = ${[...days].filter(([y, d]) => y < TEST_FROM && d.complete && Math.abs(Number(y.slice(5, 7)) - MONTH) <= 1).length} Tage ===`);
+  console.log(`\n=== ${STATIONS[icao]} (${icao}), Training Monat ±1, 2018 bis Stichtag = ${[...days].filter(([y, d]) => y < TEST_FROM && d.complete && Math.min(Math.abs(Number(y.slice(5, 7)) - MONTH), 12 - Math.abs(Number(y.slice(5, 7)) - MONTH)) <= 1).length} Tage, Monat ${MONTH} ===`);
   console.log('Ortszeit  P(bleibt) wenn gerade am Max: Trend fallend / gleich / steigend   | wenn 1 °C unter Max | 2 °C unter');
   for (let h = 9; h <= 17; h++) {
     const f = (g, t) => { const r = table.get(`${h * 60}|${g}|${t}`); return r && r.n >= 40 ? `${(r.p0 * 100).toFixed(0).padStart(3)} %` : '  –  '; };
     console.log(`  ${String(h).padStart(2)}:00     ${f(0, -1)} / ${f(0, 0)} / ${f(0, 1)}                         | ${f(1, -9)}            | ${f(2, -9)}`);
   }
 
+  if (!EVAL) continue;
   // Test 1: calibration of P(no further rise) on test days.
   const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, y: 0 }));
   let brier = 0, nb = 0;
@@ -67,5 +73,6 @@ for (const icao of Object.keys(STATIONS)) {
   }
   console.log(`Markt-Momente (alle 10 min) mit Führer 0,87–0,93 im Kauffenster: ${ev}`);
   for (const [g, l] of [['hi', 'Modell ≥ 95 %'], ['mid', 'Modell 90–95 %'], ['lo', 'Modell < 90 %']]) if (res[g].n) console.log(`  ${l}: ${res[g].n} Momente, Führer gewann ${(res[g].w / res[g].n * 100).toFixed(1)} %`);
+}
 }
 await closeDb();

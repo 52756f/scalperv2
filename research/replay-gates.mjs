@@ -47,11 +47,13 @@ for (const c of cfg) {
       for (const r of rows) hist.record(r.token_id, r, ts);
       hist.recordFlow(key, rows, ts);
       hist.pending.length = 0; hist.pendingFlow.length = 0;
-      // Exit tracking for open variant positions.
+      // Exit tracking for open variant positions: (a) ask ≤ trigger → bid; (b) published METAR day max above an exact/below bracket → bid.
+      const pubMax = Math.max(-99, ...metars.filter(m => m.ymd === ymd && m.ts <= ts - PUB_DELAY).map(m => m.temp));
       for (const v of VARIANTS) {
-        const o = open[v]; if (!o || o.exit != null) continue;
+        const o = open[v]; if (!o) continue;
         const r = rows.find(x => x.temp === o.temp);
-        if (r?.ask != null && r.ask <= p.exit_trigger_price && r.bid != null) o.exit = r.bid;
+        if (o.exit == null && r?.ask != null && r.ask <= p.exit_trigger_price && r.bid != null) o.exit = r.bid;
+        if (o.exitMetar == null && (o.kind === 'exact' || o.kind === 'below') && pubMax > o.temp) o.exitMetar = r?.bid ?? 0;
       }
       if (clk.minutes < win[0] || clk.minutes >= win[1]) continue;
       if (VARIANTS.every(v => open[v])) continue;
@@ -74,25 +76,27 @@ for (const c of cfg) {
       const phase = hard ? 'hard' : post ? 'post' : pre ? 'pre' : 'free';
       const pass = { V0: true, V1: kn, V2: kn && metarOk, V3: kn && metarOk && !hard, V4: kn && metarOk && !hard && !race, V5: metarOk && !hard && !race };
       for (const v of VARIANTS) if (pass[v] && !open[v])
-        open[v] = { v, city: c.city, ymd, temp: L.temp, entry: Math.ceil(L.ask * 100 - 1e-9) / 100, win: L.temp === winner, phase, exit: null, at: ts };
+        open[v] = { v, city: c.city, ymd, temp: L.temp, entry: Math.ceil(L.ask * 100 - 1e-9) / 100, win: L.temp === winner, kind: L.kind, phase, exit: null, exitMetar: null, at: ts };
     }
     for (const o of Object.values(open)) trades.push(o);
   }
 }
 
-const pnl = (o, withExit) => withExit && o.exit != null ? o.exit - o.entry : (o.win ? 1 : 0) - o.entry;
+const pnl = (o, mode) => mode === 'trig' && o.exit != null ? o.exit - o.entry : mode === 'metar' && o.exitMetar != null ? o.exitMetar - o.entry : (o.win ? 1 : 0) - o.entry;
 console.log(`Replay: ${new Set(trades.map(t => t.city + t.ymd)).size} Stadt-Tage mit mind. einem Kauf. Gewinn je Share (5 Shares = ×5).`);
-console.log('Variante                                   Käufe  gewonnen  Quote   Ø Preis  nötig   Gewinn/Share halten  mit Exit 0,55');
+console.log('Variante                                   Käufe  gewonnen  Quote   Ø Preis  nötig   Gewinn/Share: halten / Exit 0,55 / Exit METAR');
 for (const v of VARIANTS) {
   const t = trades.filter(x => x.v === v); if (!t.length) continue;
   const w = t.filter(x => x.win).length, avg = t.reduce((a, x) => a + x.entry, 0) / t.length;
-  const h = t.reduce((a, x) => a + pnl(x, false), 0) / t.length, e = t.reduce((a, x) => a + pnl(x, true), 0) / t.length;
-  console.log(`${v} ${LABEL[v].padEnd(40)} ${String(t.length).padStart(5)}  ${String(w).padStart(7)}  ${(w / t.length * 100).toFixed(1).padStart(5)} %  ${avg.toFixed(3)}  ${(avg * 100).toFixed(1)} %   ${(h >= 0 ? '+' : '') + h.toFixed(4)}            ${(e >= 0 ? '+' : '') + e.toFixed(4)}`);
+  const h = t.reduce((a, x) => a + pnl(x, 'hold'), 0) / t.length, e = t.reduce((a, x) => a + pnl(x, 'trig'), 0) / t.length, m = t.reduce((a, x) => a + pnl(x, 'metar'), 0) / t.length;
+  console.log(`${v} ${LABEL[v].padEnd(40)} ${String(t.length).padStart(5)}  ${String(w).padStart(7)}  ${(w / t.length * 100).toFixed(1).padStart(5)} %  ${avg.toFixed(3)}  ${(avg * 100).toFixed(1)} %   ${[h, e, m].map(x => (x >= 0 ? '+' : '') + x.toFixed(4)).join(' / ')}`);
 }
 const full = trades.filter(x => x.v === 'V4');
 console.log('\nVolle Kette nach METAR-Phase beim Kauf:');
 for (const ph of ['pre', 'post', 'free']) { const t = full.filter(x => x.phase === ph); if (t.length) console.log(`  ${ph}: ${t.length} Käufe, ${(t.filter(x => x.win).length / t.length * 100).toFixed(1)} % gewonnen`); }
-console.log('\nVolle Kette – Verluste:'); for (const t of full.filter(x => !x.win)) console.log(`  ${t.city} ${t.ymd} ${t.temp}°C @${t.entry} [${t.phase}]${t.exit != null ? ` exit @${t.exit}` : ''}`);
+console.log('\nVolle Kette – Verluste:'); for (const t of full.filter(x => !x.win)) console.log(`  ${t.city} ${t.ymd} ${t.temp}°C @${t.entry} [${t.phase}]${t.exit != null ? ` exit0.55 @${t.exit}` : ''}${t.exitMetar != null ? ` exitMETAR @${t.exitMetar}` : ''}`);
+const wrong = full.filter(x => x.win && x.exitMetar != null); console.log(`METAR-Exit bei Gewinnern (sollte 0 sein): ${wrong.length}`);
+const ev = full.filter(x => x.exitMetar != null); console.log(`METAR-Exit ausgelöst: ${ev.length} von ${full.length}`);
 console.log('\nVolle Kette je Stadt:');
 const byCity = {}; for (const t of full) { const x = byCity[t.city] ??= { n: 0, w: 0 }; x.n++; x.w += t.win ? 1 : 0; }
 console.log('  ' + Object.entries(byCity).sort((a, b) => b[1].n - a[1].n).map(([c, x]) => `${c} ${x.w}/${x.n}`).join(' · '));

@@ -9,6 +9,7 @@ import { log } from './lib/log.mjs';
 import { localClock, eventSlug, utcDay, hhmm } from './lib/clock.mjs';
 import { fetchLadder, fetchBooks, fetchResult } from './lib/polymarket.mjs';
 import { fetchMetars, stationStats, metarPhase, dayMax } from './lib/metar.mjs';
+import { liveNowcast } from './lib/nowcast.mjs';
 import { History } from './lib/history.mjs';
 import { knifeGate, prePublicationRace } from './lib/knife.mjs';
 
@@ -41,16 +42,16 @@ async function ladder(slug) {
 }
 
 // One decision row per run of identical outcomes per event.
-async function decide(city, ymd, slug, decision, reason, leader, phase, detail) {
+async function decide(city, ymd, slug, decision, reason, leader, phase, detail, nowcastP = null) {
   const prev = lastDecision.get(slug);
   const leaderTemp = leader?.label ?? null, leaderAsk = leader?.ask ?? null, ph = phase?.phase ?? null;
   if (prev && prev.reason === reason && prev.decision === decision) {
     await sql`UPDATE sv2_decisions SET last_at = now(), n = n + 1, leader_temp = ${leaderTemp}, leader_ask = ${leaderAsk},
-      metar_phase = ${ph}, detail = ${sql.json(detail ?? {})} WHERE id = ${prev.id}`;
+      metar_phase = ${ph}, detail = ${sql.json(detail ?? {})}, nowcast_p = ${nowcastP} WHERE id = ${prev.id}`;
     return;
   }
-  const [row] = await sql`INSERT INTO sv2_decisions (instance, city, ymd, event_slug, decision, reason, leader_temp, leader_ask, metar_phase, detail)
-    VALUES (${INSTANCE}, ${city.city}, ${ymd}, ${slug}, ${decision}, ${reason}, ${leaderTemp}, ${leaderAsk}, ${ph}, ${sql.json(detail ?? {})}) RETURNING id`;
+  const [row] = await sql`INSERT INTO sv2_decisions (instance, city, ymd, event_slug, decision, reason, leader_temp, leader_ask, metar_phase, detail, nowcast_p)
+    VALUES (${INSTANCE}, ${city.city}, ${ymd}, ${slug}, ${decision}, ${reason}, ${leaderTemp}, ${leaderAsk}, ${ph}, ${sql.json(detail ?? {})}, ${nowcastP}) RETURNING id`;
   lastDecision.set(slug, { id: row.id, reason, decision });
   if (decision === 'BUY' || !prev) log(`${city.city} ${decision} ${reason}${leader ? ` leader ${leader.label} @${leader.ask}` : ''}${ph ? ` [${ph}]` : ''}`);
 }
@@ -94,12 +95,14 @@ async function processCity(city, rows, clk, p, slug, ts) {
     if (res.count) log(`${city.city} collapse ${r.label} ${max} → ${r.ask} [${ph.phase}, ${ph.minFromObs} min after obs]`);
   }
 
+  // Nowcast (shadow only, user decision 2026-12-04): P(leader wins) from history table + published METARs. Logged, never gates.
+  const nc = leader ? await liveNowcast(city.icao, city.timezone, ymd, leader, ts * 1000).catch(() => null) : null;
   const status = { city: city.city, local: hhmm(clk.minutes), ymd, inWindow, window: `${hhmm(city.entry_start_min)}–${hhmm(city.entry_end_min)}`,
     phase: phase.phase, phaseWhy: phase.why ?? null, minFromObs: phase.minFromObs, nextObs: phase.nextObs, station: { icao: city.icao, ...st },
-    leader: leader ? { label: leader.label, ask: leader.ask, depth: leader.depth } : null, slug };
+    leader: leader ? { label: leader.label, ask: leader.ask, depth: leader.depth, nowcast: nc } : null, slug };
   if (!inWindow) return { ...status, decision: null };
 
-  const skip = async (reason, detail) => { await decide(city, ymd, slug, 'SKIP', reason, leader, phase, detail); return { ...status, decision: `SKIP ${reason}` }; };
+  const skip = async (reason, detail) => { await decide(city, ymd, slug, 'SKIP', reason, leader, phase, detail, nc?.p ?? null); return { ...status, decision: `SKIP ${reason}` }; };
 
   // Gate chain (order as in PLAN.md).
   const [done] = await sql`SELECT id FROM sv2_positions WHERE instance = ${INSTANCE} AND city = ${city.city} AND ymd = ${ymd}`;
@@ -133,12 +136,12 @@ async function processCity(city, rows, clk, p, slug, ts) {
   const gates = { knife: kn.detail, metar: { phase: phase.phase, min_from_obs: phase.minFromObs, day_max_c: dm.maxC, published: phase.published ?? null },
     risk, book: { ask: leader.ask, depth: leader.depth, bid: leader.bid } };
   const ins = await sql`INSERT INTO sv2_positions (instance, dry_run, city, ymd, event_slug, market_slug, condition_id, token_id, temp_label, temp_c,
-      bracket_kind, entry_price, shares, cost, metar_phase, min_from_obs, gates)
+      bracket_kind, entry_price, shares, cost, metar_phase, min_from_obs, gates, nowcast_p, nowcast)
     VALUES (${INSTANCE}, true, ${city.city}, ${ymd}, ${slug}, ${leader.market_slug}, ${leader.condition_id}, ${leader.token_id}, ${leader.label}, ${leader.temp},
-      ${leader.kind}, ${price}, ${shares}, ${cost}, ${phase.phase}, ${phase.minFromObs}, ${sql.json(gates)})
+      ${leader.kind}, ${price}, ${shares}, ${cost}, ${phase.phase}, ${phase.minFromObs}, ${sql.json(gates)}, ${nc?.p ?? null}, ${nc ? sql.json(nc) : null})
     ON CONFLICT (instance, city, ymd) DO NOTHING RETURNING id`;
   if (!ins.length) return skip('city_day_done');
-  await decide(city, ymd, slug, 'BUY', 'paper_buy', leader, phase, { position: ins[0].id, price, shares, cost });
+  await decide(city, ymd, slug, 'BUY', 'paper_buy', leader, phase, { position: ins[0].id, price, shares, cost }, nc?.p ?? null);
   return { ...status, decision: `BUY ${leader.label} @${price}` };
 }
 
