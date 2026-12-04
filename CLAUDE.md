@@ -50,3 +50,11 @@ BeijShang: 3 live, all won, +1.66 $. MunPar: 10 live, 9 won, 1 lost (−4.53 $),
 
 ## Git
 - Private repo `git@github.com:52756f/scalperv2.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*`, the `node_modules` symlink, logs. The DB is not in git — it is backed up on the remote DB server (abf24.net), no local backup needed (user, 2026-12-04).
+
+## Research: other weather strategies (2026-12-04)
+Backtest on recorded ladders (`xai_scalper_market_snapshots`, 10.–28.11.2026, 27 cities, 536 resolved city-days; winners in `sv2_research_outcomes`). Scripts: `research/fetch-outcomes.mjs`, `research/backtest.mjs`, `research/backtest2.mjs`. Fees ignored (would make results worse).
+- **Cheap / edge brackets lose heavily (longshot bias):** bought at ask, 1–20 ¢ brackets return −40 … −80 % in every phase (D-1 and D). "or below/or higher" brackets at 1–2 ¢: 0 of ~500 won. → No tail-buying strategy.
+- **Selling cheap brackets (buying NO at the bid) is ~break-even:** the spread eats the bias (best: D-1, bid 5–10 ¢, +1.2 % on stake, not significant).
+- **Buy on D-1 + take-profit sell is worse than holding** in every price band (TP sells winners early, losers stay). Only D-1 35–70 ¢ held to resolution was about fair to slightly positive (+1 … +7 %, small n, not significant).
+- **Scalper band 0.87–0.93 without gates:** 87.9 % won at Ø ask 0.901 → −2.2 ¢/share. Break-even needs ≥ 90.1 % → the gates must add > 2 pp hit rate. Next check: replay the V2 gate chain on these snapshots.
+- Web research (gemini-research): only one quantitative study (Qiu & Qiu, arXiv 2610.13593, Polymarket weather): longshots overpriced at 30–48 h, favourites overpriced in the last 1–12 h — consistent with our data. Most trader claims online are unverified anecdotes. Polymarket weather taker fee reportedly C·0.01·p·(1−p) (unverified).
