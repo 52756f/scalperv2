@@ -38,6 +38,10 @@ Why: some market participants know the next observation before it is published; 
 - Service: `scalperv2-worker.service` (paper; `systemctl restart scalperv2-worker` after code changes). Packages via symlink `node_modules → /root/polymarket/node_modules`.
 - Dashboard: tab **Wetter-Scalper** in the poly-sports dashboard (`GET /api/scalper`, read-only).
 
+## Agents (global, ~/.claude/agents/)
+- `log-watch` (read-only) also covers ScalperV2: `scalperv2-worker.log`, the service, `sv2_status` freshness. Use it for log reviews.
+- `gemini-research` for general web research only (never Polymarket, never decisions).
+
 ## Not ported (inactive for these cities / not needed)
 Rescue, TAF max, warm-advection trap, Cent-Hunter advection gate, weather advisor / ECMWF / Yr forecasts, AI score, old GUI, watchdog, crons, paper rotation gate.
 
