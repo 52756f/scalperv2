@@ -1,0 +1,7 @@
+{
+  "name": "scalperv2",
+  "private": true,
+  "type": "module",
+  "description": "Weather scalper V2 (Polymarket highest-temperature markets), paper mode first. Packages come from /root/polymarket/node_modules (symlink).",
+  "scripts": { "migrate": "node db/migrate.mjs", "worker": "node worker.mjs" }
+}
