@@ -58,3 +58,16 @@ Backtest on recorded ladders (`xai_scalper_market_snapshots`, 10.–28.11.2026, 
 - **Buy on D-1 + take-profit sell is worse than holding** in every price band (TP sells winners early, losers stay). Only D-1 35–70 ¢ held to resolution was about fair to slightly positive (+1 … +7 %, small n, not significant).
 - **Scalper band 0.87–0.93 without gates:** 87.9 % won at Ø ask 0.901 → −2.2 ¢/share. Break-even needs ≥ 90.1 % → the gates must add > 2 pp hit rate. Next check: replay the V2 gate chain on these snapshots.
 - Web research (gemini-research): only one quantitative study (Qiu & Qiu, arXiv 2610.13593, Polymarket weather): longshots overpriced at 30–48 h, favourites overpriced in the last 1–12 h — consistent with our data. Most trader claims online are unverified anecdotes. Polymarket weather taker fee reportedly C·0.01·p·(1−p) (unverified).
+
+## Gate replay (2026-12-04, `research/replay-gates.mjs`)
+All 27 cities, Nov 10–28, recorded ladders (~1/min), first buy per city-day, publication assumed obs + 5.5 min; windows: B/S real, others peak ±2 h.
+- Band + leader only: 367 buys, 83.9 % won (needs 89.2 %) → −5.3 ¢/share. **Knife gate does the work:** 120 buys, 92.5 % won (needs 91.0 %) → +1.5 ¢/share.
+- METAR freshness/contradiction added nothing; hard block + pre-race removed 13 buys incl. winners → 91.6 %, +0.5 ¢. Exit at ask ≤ 0.55 made every variant worse (sells at bid 0.01–0.37 in a thin book).
+- Full chain by phase: pre 95.6 % (45), post 85.4 % (48), free 100 % (14). All 9 losses: Busan 3, Madrid 2, Ankara, Chengdu, Singapore, Tokyo. Beijing 2/2, Shanghai 7/7.
+- Open questions: exit rule, post-phase weakness (small n, one month only).
+
+## Nowcast table (2026-12-04, `lib/nowcast.mjs`, `research/build-nowcast.mjs`, table `sv2_nowcast`)
+P(day max still rises by 0/1/2/≥3 °C | station, month ±1, local half-hour, gap = max so far − now, 1 h trend), from IEM METAR 2018–2025 (`sv2_research_metar`, `research/fetch-metar-years.mjs`). Built for ZBAA/ZSPD, month 11.
+- Well calibrated late in the day (forecast 99 % → 99–100 % real); mid-day bins off by 10–20 pp. Brier: Beijing 0.084, Shanghai 0.057.
+- Example, at the max with flat trend, P(stays): Beijing 12:00 25 %, 14:00 65 %, 15:00 94 %; Shanghai 12:00 55 %, 13:00 77 %, 14:00 93 %.
+- **Alone it is not a usable gate in the entry windows:** Shanghai 54 market moments with leader 0.87–0.93 had model < 90 %, yet the leader won 100 % — the market knows the forecast for the rest of the day; the climatological table does not. Next: add the hourly forecast for the remaining hours (Open-Meteo) as a feature.
