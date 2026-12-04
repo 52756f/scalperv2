@@ -4,7 +4,7 @@
 // Writes only rows of instance test-bs and never flushes synthetic samples to the DB.
 import assert from 'node:assert/strict';
 import { sql, closeDb } from '../lib/db.mjs';
-import { processCity, checkExits, hist, stats, loadConfig } from '../worker.mjs';
+import { processCity, hist, stats, loadConfig } from '../worker.mjs';
 import { prePublicationRace } from '../lib/knife.mjs';
 import { stationStats } from '../lib/metar.mjs';
 
@@ -52,11 +52,10 @@ try {
     const [pos] = await sql`SELECT entry_price, shares, cost, metar_phase FROM sv2_positions WHERE instance = 'test-bs'`;
     assert.equal(Number(pos.cost), 4.5); assert.equal(pos.metar_phase, 'post');
   });
-  await scenario('exit: ask falls to 0.50 → paper sell at bid 0.47, pnl −2.15', async () => {
-    const [pos] = await sql`SELECT token_id FROM sv2_positions WHERE instance = 'test-bs'`;
-    await checkExits(p, new Map([[pos.token_id, { ask: 0.50, bid: 0.47 }]]));
+  await scenario('no exit: leader falls to 0.50 → position stays open until resolution', async () => {
+    await processCity(city('Beijing'), feed(bj, { 8: 0.30, 9: 0.50, 10: 0.05 }, R + 240), clkBeijing, p, 'sim-bj-post', R + 240);
     const [x] = await sql`SELECT status, pnl FROM sv2_positions WHERE instance = 'test-bs'`;
-    assert.equal(x.status, 'exited'); assert.equal(Number(x.pnl), -2.15);
+    assert.equal(x.status, 'open'); assert.equal(x.pnl, null);
   });
   await scenario('same city/day again → city_day_done', async () => {
     const s = await processCity(city('Beijing'), feed(bj, calm, R + 180), clkBeijing, p, 'sim-bj-again', R + 180);

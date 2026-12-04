@@ -15,6 +15,7 @@ Weather scalper V2 for Polymarket "Highest temperature in {city} on {date}" mark
 
 ## Strategy
 Buy the unique market leader bracket when almost certain: ask 0.87–0.93, 5 shares, FOK at best ask rounded up to the cent. Win ≈ +0.50 $, loss ≈ −4.50 $ → one miss eats nine wins; every gate errs on the side of not buying.
+**No exit — hold until resolution (user decision 2026-12-04):** when a leader collapses the price falls too fast to sell (replay: exits at ask ≤ 0.55 filled at bids 0.01–0.37 and made every variant worse; a METAR-based exit would come even later). Protection happens only at entry (gates).
 Entry windows (local, Asia/Shanghai): Shanghai 11:30–14:00, Beijing 14:07–17:00 (= 04:30–07:00 and 07:07–10:00 CET).
 Thresholds: `sv2_instances.params` (1:1 from the old instance .env); cities: `sv2_cities`.
 
@@ -31,10 +32,10 @@ Why: some market participants know the next observation before it is published; 
 - Risk caps (max open, daily notional, budget) also apply in paper mode, so paper = live behaviour.
 
 ## Code
-- `worker.mjs <instance>` — loop: METAR every 60 s while active; during warm-up (20 min before window) → window end + 2 h poll all brackets every 15 s (`POST clob /books`), store samples, gates in the window, paper buy, paper exit (ask ≤ 0.55 → sell at bid), resolve via CLOB `/markets/{cid}` every 5 min, status → `sv2_status`. `--once` = one cycle. `SV2_CLOCK_SHIFT_MIN` = test only (shifts local clock).
+- `worker.mjs <instance>` — loop: METAR every 60 s while active; during warm-up (20 min before window) → window end + 2 h poll all brackets every 15 s (`POST clob /books`), store samples, gates in the window, paper buy, no exit (hold), resolve via CLOB `/markets/{cid}` every 5 min, status → `sv2_status`. `--once` = one cycle. `SV2_CLOCK_SHIFT_MIN` = test only (shifts local clock).
 - `lib/knife.mjs` — 1:1 port of old KnifeGate + fixed pre-publication race. `lib/metar.mjs` — METAR store, delay stats, phase. `lib/history.mjs` — price rings in memory + `sv2_samples`/`sv2_event_flow` (reloaded on start, pruned after 3 days). `lib/polymarket.mjs` — public reads only.
 - Tables: `sv2_instances`, `sv2_cities`, `sv2_samples`, `sv2_event_flow`, `sv2_metar`, `sv2_decisions` (runs of identical decisions merged), `sv2_positions` (UNIQUE instance+city+day), `sv2_collapses` (leader ≥ 0.80 falling ≥ 0.15 in 15 min, with METAR phase), `sv2_status`. Migrations: `node db/migrate.mjs`.
-- Tests: `node test/sim.mjs test-bs` — 11 scenarios (buy post, exit, city/day, hard block, pre calm buy, contradiction, next bracket, falling knife, band, race, loss stop) on instance `test-bs` (disabled copy, cleans up). Run after every gate change.
+- Tests: `node test/sim.mjs test-bs` — 11 scenarios (buy post, no exit/hold, city/day, hard block, pre calm buy, contradiction, next bracket, falling knife, band, race, loss stop) on instance `test-bs` (disabled copy, cleans up). Run after every gate change.
 - Service: `scalperv2-worker.service` (paper; `systemctl restart scalperv2-worker` after code changes). Packages via symlink `node_modules → /root/polymarket/node_modules`.
 - Dashboard: tab **Wetter-Scalper** in the poly-sports dashboard (`GET /api/scalper`, read-only).
 
@@ -64,9 +65,9 @@ All 27 cities, Nov 10–28, recorded ladders (~1/min), first buy per city-day, p
 - Band + leader only: 367 buys, 83.9 % won (needs 89.2 %) → −5.3 ¢/share. **Knife gate does the work:** 120 buys, 92.5 % won (needs 91.0 %) → +1.5 ¢/share.
 - METAR freshness/contradiction added nothing; hard block + pre-race removed 13 buys incl. winners → 91.6 %, +0.5 ¢. Exit at ask ≤ 0.55 made every variant worse (sells at bid 0.01–0.37 in a thin book).
 - Full chain by phase: pre 95.6 % (45), post 85.4 % (48), free 100 % (14). All 9 losses: Busan 3, Madrid 2, Ankara, Chengdu, Singapore, Tokyo. Beijing 2/2, Shanghai 7/7.
-- Open questions: exit rule, post-phase weakness (small n, one month only).
+- Exit discarded (user 2026-12-04, see Strategy). Open question: post-phase weakness (small n, one month only).
 
-## Nowcast table (2026-12-04, `lib/nowcast.mjs`, `research/build-nowcast.mjs`, table `sv2_nowcast`)
+## Nowcast table (2026-12-04 — live in the worker as SHADOW only: `nowcast_p` in sv2_decisions/sv2_positions, shown in the dashboard, never gates; tables for months 11, 12, 1; `lib/nowcast.mjs`, `research/build-nowcast.mjs`, table `sv2_nowcast`)
 P(day max still rises by 0/1/2/≥3 °C | station, month ±1, local half-hour, gap = max so far − now, 1 h trend), from IEM METAR 2018–2025 (`sv2_research_metar`, `research/fetch-metar-years.mjs`). Built for ZBAA/ZSPD, month 11.
 - Well calibrated late in the day (forecast 99 % → 99–100 % real); mid-day bins off by 10–20 pp. Brier: Beijing 0.084, Shanghai 0.057.
 - Example, at the max with flat trend, P(stays): Beijing 12:00 25 %, 14:00 65 %, 15:00 94 %; Shanghai 12:00 55 %, 13:00 77 %, 14:00 93 %.

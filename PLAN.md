@@ -27,7 +27,7 @@ Polymarket "Highest temperature in {city} on {date}" events (one market per °C)
 9. **Risk:** daily budget 20 $, daily notional 20 $, max 2 open, stop at −5 $ realized per day, no duplicate token (state + DB), no re-buy of a token closed today. **Fix:** count losses by settlement day, not only when the market date equals today's UTC date (old code may never trigger the loss stop).
 10. **Wallet balance** read before buying; unreadable → no buy (fail closed).
 11. **Order:** check resting orders (unverifiable → no buy), 10–30 min cooldown per token after a failure, FOK BUY.
-12. **Exit:** sell when the ask falls to ≤ 0.55.
+12. **Exit:** none — hold until resolution (user decision 2026-12-04; the old exit at ask ≤ 0.55 was dropped, prices fall too fast to sell).
 
 Not ported (inactive for these cities or not needed): Rescue, TAF max, warm-advection trap, Cent-Hunter advection gate, weather advisor / forecasts (ECMWF, Yr), AI score, old GUI, watchdog, cron jobs.
 

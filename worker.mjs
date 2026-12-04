@@ -145,17 +145,8 @@ async function processCity(city, rows, clk, p, slug, ts) {
   return { ...status, decision: `BUY ${leader.label} @${price}` };
 }
 
-// Paper exit: sell at the best bid once the ask falls to exit_trigger_price or below.
-async function checkExits(p, books) {
-  for (const pos of await sql`SELECT * FROM sv2_positions WHERE instance = ${INSTANCE} AND status = 'open'`) {
-    const b = books.get(pos.token_id);
-    if (!b || b.ask == null || b.ask > p.exit_trigger_price + 1e-12 || b.bid == null) continue;
-    const pnl = +(Number(pos.shares) * b.bid - Number(pos.cost)).toFixed(4);
-    await sql`UPDATE sv2_positions SET status = 'exited', exit_price = ${b.bid}, exit_at = now(), exit_reason = 'ask_below_trigger', pnl = ${pnl}
-      WHERE id = ${pos.id} AND status = 'open'`;
-    log(`${pos.city} paper EXIT ${pos.temp_label}: ask ${b.ask} ≤ ${p.exit_trigger_price}, sold @${b.bid}, pnl ${pnl}`);
-  }
-}
+// No exit (user decision 2026-12-04): positions are held until resolution. When a leader collapses the price falls faster
+// than anyone can sell (replay: exits filled at bids of 0.01–0.37 and made every variant worse) — protection is the entry gates.
 
 async function resolvePositions() {
   for (const pos of await sql`SELECT * FROM sv2_positions WHERE instance = ${INSTANCE} AND resolved_at IS NULL`) {
@@ -206,7 +197,6 @@ async function cycle() {
       hist.recordFlow(`${e.c.city}/${e.clk.ymd}`, rows, ts);
       cityStatus.push(await processCity(e.c, rows, e.clk, p, e.slug, ts));
     }
-    await checkExits(p, books);
     await hist.flush();
   }
   for (const { c, clk } of view) if (!cityStatus.some(s => s.city === c.city)) {
@@ -228,7 +218,7 @@ async function cycle() {
   return active.length ? p.poll_secs : 60;
 }
 
-export { processCity, checkExits, hist, stats, lastDecision, loadConfig };
+export { processCity, hist, stats, lastDecision, loadConfig };
 const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 if (isMain) {
 await hist.load();
