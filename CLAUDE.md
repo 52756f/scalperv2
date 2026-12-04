@@ -49,4 +49,4 @@ Rescue, TAF max, warm-advection trap, Cent-Hunter advection gate, weather adviso
 BeijShang: 3 live, all won, +1.66 $. MunPar: 10 live, 9 won, 1 lost (−4.53 $), net ≈ +1 $.
 
 ## Git
-- Private repo `git@github.com:52756f/scalperv2.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*`, the `node_modules` symlink, logs. The DB is not in git.
+- Private repo `git@github.com:52756f/scalperv2.git` (branch main, since 2026-12-04). `.gitignore` excludes `.env*`, the `node_modules` symlink, logs. The DB is not in git — it is backed up on the remote DB server (abf24.net), no local backup needed (user, 2026-12-04).
