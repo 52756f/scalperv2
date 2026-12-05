@@ -24,6 +24,10 @@ const ladders = new Map();          // slug → { at, data }
 const lastDecision = new Map();     // event slug → { id, reason }
 const stats = new Map();            // icao → station stats
 let lastMetarAt = 0, lastStatsAt = 0, lastResolveAt = 0, lastPruneAt = 0;
+// Last successful METAR fetch (user decision 2026-12-05): no buy unless it is ≤ METAR_FRESH_MS old, so an outage of
+// aviationweather.gov never lets the bot buy without knowing the newest report. Failed fetch → retry after 15 s in a window.
+export const metarState = { lastOkAt: 0 };   // exported so test/sim.mjs can set it
+const METAR_FRESH_MS = 3 * 60_000, METAR_RETRY_MS = 15_000;
 
 async function loadConfig() {
   const [inst] = await sql`SELECT * FROM sv2_instances WHERE name = ${INSTANCE}`;
@@ -115,6 +119,8 @@ async function processCity(city, rows, clk, p, slug, ts) {
   const kn = knifeGate(leader, rows, hist, p, eventKey, clk.hour);
   if (!kn.pass) return skip(kn.reason, kn.detail);
 
+  if (Date.now() - metarState.lastOkAt > METAR_FRESH_MS)
+    return skip('metar_fetch_stale', { last_ok: metarState.lastOkAt ? new Date(metarState.lastOkAt) : null, max_age_s: METAR_FRESH_MS / 1000 });
   const dm = await dayMax(city.icao, city.timezone, ymd);
   if (!dm.lastObs || ts * 1000 - dm.lastObs.getTime() > p.metar_max_age_min * 60_000) return skip('metar_unavailable', { last_obs: dm.lastObs });
   if ((leader.kind === 'exact' || leader.kind === 'below') && dm.maxC != null && dm.maxC > leader.temp)
@@ -170,8 +176,12 @@ async function cycle() {
   const openPos = await sql`SELECT token_id FROM sv2_positions WHERE instance = ${INSTANCE} AND status = 'open'`;
 
   if (now - lastMetarAt > (active.length ? 60_000 : 600_000)) {
-    try { await fetchMetars([...new Set(cities.map(c => c.icao))]); } catch (e) { log(`metar fetch failed: ${e.message}`); }
-    lastMetarAt = now;
+    try { await fetchMetars([...new Set(cities.map(c => c.icao))]); metarState.lastOkAt = Date.now(); lastMetarAt = now; }
+    catch (e) {
+      log(`metar fetch failed: ${e.message}`);
+      // retry soon while a city is active (next attempt after METAR_RETRY_MS instead of a full interval)
+      lastMetarAt = active.length ? now - 60_000 + METAR_RETRY_MS : now;
+    }
   }
   if (now - lastStatsAt > 600_000) { for (const c of cities) stats.set(c.icao, await stationStats(c.icao)); lastStatsAt = now; }
 

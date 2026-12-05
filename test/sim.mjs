@@ -4,7 +4,7 @@
 // Writes only rows of instance test-bs and never flushes synthetic samples to the DB.
 import assert from 'node:assert/strict';
 import { sql, closeDb } from '../lib/db.mjs';
-import { processCity, hist, stats, loadConfig } from '../worker.mjs';
+import { processCity, hist, stats, loadConfig, metarState } from '../worker.mjs';
 import { prePublicationRace } from '../lib/knife.mjs';
 import { stationStats } from '../lib/metar.mjs';
 
@@ -48,6 +48,13 @@ try {
   const bj = ladder([5, 6, 7, 8, 9, 10, 11], 'bj');
   const calm = { 8: 0.04, 9: 0.90, 10: 0.03 };
 
+  await scenario('METAR fetch failing for > 3 min → metar_fetch_stale', async () => {
+    metarState.lastOkAt = Date.now() - 4 * 60_000;
+    const s = await processCity(city('Beijing'), feed(bj, calm, R + 180), clkBeijing, p, 'sim-bj-stale', R + 180);
+    assert.equal(s.decision, 'SKIP metar_fetch_stale');
+  });
+  metarState.lastOkAt = Date.now() + 3600_000;   // the other scenarios: METAR fetch counts as fresh for the whole run
+  await reset();
   await scenario('post-publication, calm market → BUY 5 @ 0.90', async () => {
     const rows = feed(bj, calm, R + 180);
     const s = await processCity(city('Beijing'), rows, clkBeijing, p, 'sim-bj-post', R + 180);
