@@ -8,6 +8,9 @@ import { processCity, hist, stats, loadConfig } from '../worker.mjs';
 import { prePublicationRace } from '../lib/knife.mjs';
 import { stationStats } from '../lib/metar.mjs';
 
+// Keep synthetic BUY/EXIT lines out of the real worker log.
+process.env.SV2_LOG_FILE ||= '/mnt/abf24/logs/vps-debian13/scalperv2-sim.log';
+
 if (process.argv[2] !== 'test-bs') { console.error('run with instance test-bs'); process.exit(1); }
 const { p, cities } = await loadConfig();
 const city = n => cities.find(c => c.city === n);
