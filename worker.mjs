@@ -191,6 +191,12 @@ async function cycle() {
     }
     const tokens = [...new Set([...events.flatMap(e => e.lad.brackets.map(b => b.token_id)), ...openPos.map(o => o.token_id)])];
     const books = tokens.length ? await fetchBooks(tokens, p.max_slippage) : new Map();
+    // Mark open positions with the current book (dashboard shows value = shares × bid).
+    for (const o of openPos) {
+      const b = books.get(o.token_id);
+      if (b) await sql`UPDATE sv2_positions SET last_bid = ${b.bid}, last_ask = ${b.ask}, last_price_at = now()
+        WHERE instance = ${INSTANCE} AND status = 'open' AND token_id = ${o.token_id}`;
+    }
     for (const e of events) {
       const rows = e.lad.brackets.map(b => ({ ...b, ...(books.get(b.token_id) ?? { ask: null, bid: null, depth: 0 }) }));
       for (const r of rows) hist.record(r.token_id, r, ts);
