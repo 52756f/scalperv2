@@ -3,7 +3,7 @@
 Weather scalper V2 for Polymarket "Highest temperature in {city} on {date}" markets — successor of the old Perl xai_scalper.
 
 - **Path:** /root/scalperv2 · **Plan / gate chain in detail:** `PLAN.md`
-- **Status (2026-12-04):** instance `beijing-shanghai` (label BeijShang) built and running in **paper mode**. Next: collect paper results; later Munich-Paris; LIVE only on the user's instruction.
+- **Status (2026-12-06):** instance `beijing-shanghai` (label BeijShang) running in **paper mode** with **6 cities**: Beijing, Shanghai + Munich, Paris, Milan, Buenos Aires (added 2026-12-06, user). LIVE only on the user's instruction.
 
 ## ⚠️ Rules
 - **Real money.** Paper mode first. LIVE only on explicit instruction by the user. In paper mode experiment freely.
@@ -16,7 +16,19 @@ Weather scalper V2 for Polymarket "Highest temperature in {city} on {date}" mark
 ## Strategy
 Buy the unique market leader bracket when almost certain: ask 0.87–0.93, 5 shares, FOK at best ask rounded up to the cent. Win ≈ +0.50 $, loss ≈ −4.50 $ → one miss eats nine wins; every gate errs on the side of not buying.
 **No exit — hold until resolution (user decision 2026-12-04):** when a leader collapses the price falls too fast to sell (replay: exits at ask ≤ 0.55 filled at bids 0.01–0.37 and made every variant worse; a METAR-based exit would come even later). Protection happens only at entry (gates).
-Entry windows (local, Asia/Shanghai): Shanghai 11:30–14:00, Beijing 14:07–17:00 (= 04:30–07:00 and 07:07–10:00 CET).
+Entry windows (local time of each city, `sv2_cities.entry_start_min/entry_end_min`, timezone per city):
+| City | Station | Window (local) | ≈ UTC in Dec |
+|---|---|---|---|
+| Shanghai | ZSPD | 11:30–14:00 | 03:30–06:00 |
+| Beijing | ZBAA | 14:07–17:00 | 06:07–09:00 |
+| Milan | LIMC (Malpensa) | 13:30–16:30 | 12:30–15:30 |
+| Munich | EDDM | 14:00–17:00 | 13:00–16:00 |
+| Paris | LFPB (Le Bourget, not CDG) | 14:00–17:00 | 13:00–16:00 |
+| Buenos Aires | SAEZ (Ezeiza) | 15:00–18:00 | 18:00–21:00 |
+
+**Windows follow the season (user 2026-12-06: "Ortszeit und optimales Kauffenster der Jahreszeit entsprechend").** Set from `research/max-timing.mjs` on IEM METAR 2018–2025 for Dec/Jan (SAEZ 2022–23 missing): window starts when the day max still rises ≥ 2 °C on ≤ ~10 % of days and ends when it is reached on ~98–100 % (Beijing/Shanghai windows fit the same rule). **Re-check in February/March** (`node research/max-timing.mjs EDDM:Europe/Berlin,… 3,4`) — the peak moves later in spring/summer in Europe and earlier in autumn in Buenos Aires; the old bot used seasonal peak hour ± 2 h (`xai_scalper_config_current` schedule.seasonal_peak_hours).
+**Caution Munich/Paris in winter:** the day max is only reached by 18:00 on ~89–92 % of days (night-time warm advection; Milan, Buenos Aires, Beijing, Shanghai ~99–100 %). The old bot's warm-advection trap is not ported — watch losses there. Nowcast shadow exists only for ZBAA/ZSPD (null for the new stations).
+Risk caps raised for 6 cities (paper, 2026-12-06): `max_open_total` 6, `daily_notional_cap` 30, `balance_cap_usd` 30; daily loss stop −5 counts for all cities together.
 Thresholds: `sv2_instances.params` (1:1 from the old instance .env); cities: `sv2_cities`.
 
 ## METAR timing gate (user decision 2026-12-04)
