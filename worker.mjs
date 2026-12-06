@@ -125,6 +125,13 @@ async function processCity(city, rows, clk, p, slug, ts) {
   if (!dm.lastObs || ts * 1000 - dm.lastObs.getTime() > p.metar_max_age_min * 60_000) return skip('metar_unavailable', { last_obs: dm.lastObs });
   if ((leader.kind === 'exact' || leader.kind === 'below') && dm.maxC != null && dm.maxC > leader.temp)
     return skip('metar_contradiction', { observed_max_c: dm.maxC, bracket: leader.label });
+  // "Gefallen" gate (user 2026-12-06 after Munich −3°C lost to a single −2 at 17:50 on a flat, overcast day): buy an exact /
+  // "or below" bracket only when the newest report is already ≥ metar_min_drop_c below the day max — the peak is then
+  // almost surely over. METAR 2018–2026, Nov–Feb, buy at window end: Munich 93.7 → 97.3 %, Paris 92.5 → 98.0 %,
+  // Shanghai 94.0 → 99.6 % hits (research/flat-day.mjs). 0 = off.
+  const minDrop = Number(p.metar_min_drop_c ?? 0);
+  if (minDrop > 0 && leader.kind !== 'above' && dm.maxC != null && dm.lastC != null && dm.lastC > dm.maxC - minDrop)
+    return skip('metar_not_falling', { day_max_c: dm.maxC, last_c: dm.lastC, min_drop_c: minDrop });
   if (phase.phase === 'hard') return skip('metar_hard_block', { why: phase.why, min_from_obs: phase.minFromObs });
   if (phase.phase === 'pre') {
     const race = prePublicationRace(rows, hist, p);
@@ -139,7 +146,7 @@ async function processCity(city, rows, clk, p, slug, ts) {
   if (cost > risk.room + 1e-9) return skip('risk_balance_cap', { room: risk.room, cost });
 
   // Paper BUY: FOK at best ask rounded up to the cent, fixed size.
-  const gates = { knife: kn.detail, metar: { phase: phase.phase, min_from_obs: phase.minFromObs, day_max_c: dm.maxC, published: phase.published ?? null },
+  const gates = { knife: kn.detail, metar: { phase: phase.phase, min_from_obs: phase.minFromObs, day_max_c: dm.maxC, last_c: dm.lastC, published: phase.published ?? null },
     risk, book: { ask: leader.ask, depth: leader.depth, bid: leader.bid } };
   const ins = await sql`INSERT INTO sv2_positions (instance, dry_run, city, ymd, event_slug, market_slug, condition_id, token_id, temp_label, temp_c,
       bracket_kind, entry_price, shares, cost, metar_phase, min_from_obs, gates, nowcast_p, nowcast)

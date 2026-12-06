@@ -24,10 +24,11 @@ Polymarket "Highest temperature in {city} on {date}" events (one market per °C)
    - **Conditional block in the 15 min before the observation** (:45→:00, :15→:30): block if the leader wobbles (ask falling ≥ 0.02, gap ≤ 0.05 or leader changed in the window) AND another bracket rises ≥ 0.02. **Compare against all brackets of the event** (old code compared only queued rows → never fired).
    - **Preferred buy time right after publication** (:07–:15, :37–:45).
 8. **METAR contradiction (now also for Beijing/Shanghai):** no buy if the observed day max (rounded) is already above the bracket (exact / "or below" brackets).
-9. **Risk:** daily budget 20 $, daily notional 20 $, max 2 open, stop at −5 $ realized per day, no duplicate token (state + DB), no re-buy of a token closed today. **Fix:** count losses by settlement day, not only when the market date equals today's UTC date (old code may never trigger the loss stop).
-10. **Wallet balance** read before buying; unreadable → no buy (fail closed).
-11. **Order:** check resting orders (unverifiable → no buy), 10–30 min cooldown per token after a failure, FOK BUY.
-12. **Exit:** none — hold until resolution (user decision 2026-12-04; the old exit at ask ≤ 0.55 was dropped, prices fall too fast to sell).
+9. **"Gefallen" (2026-12-06):** exact / "or below" brackets only when the newest METAR is ≥ `metar_min_drop_c` (1 °C) below the day max (`metar_not_falling`); see CLAUDE.md.
+10. **Risk:** daily budget 20 $, daily notional 20 $, max 2 open, stop at −5 $ realized per day, no duplicate token (state + DB), no re-buy of a token closed today. **Fix:** count losses by settlement day, not only when the market date equals today's UTC date (old code may never trigger the loss stop).
+11. **Wallet balance** read before buying; unreadable → no buy (fail closed).
+12. **Order:** check resting orders (unverifiable → no buy), 10–30 min cooldown per token after a failure, FOK BUY.
+13. **Exit:** none — hold until resolution (user decision 2026-12-04; the old exit at ask ≤ 0.55 was dropped, prices fall too fast to sell).
 
 Not ported (inactive for these cities or not needed): Rescue, TAF max, warm-advection trap, Cent-Hunter advection gate, weather advisor / forecasts (ECMWF, Yr), AI score, old GUI, watchdog, cron jobs.
 

@@ -13,6 +13,8 @@ process.env.SV2_LOG_FILE ||= '/mnt/abf24/logs/vps-debian13/scalperv2-sim.log';
 
 if (process.argv[2] !== 'test-bs') { console.error('run with instance test-bs'); process.exit(1); }
 const { p, cities } = await loadConfig();
+const MIN_DROP = Number(p.metar_min_drop_c ?? 0);
+p.metar_min_drop_c = 0;   // the real METAR timeline decides whether the temperature has fallen → off for the other scenarios, own scenario below
 const city = n => cities.find(c => c.city === n);
 for (const c of cities) stats.set(c.icao, await stationStats(c.icao));
 const [obs] = await sql`SELECT obs_time, receipt_time FROM sv2_metar WHERE icao = 'ZBAA' AND receipt_time IS NOT NULL
@@ -87,6 +89,15 @@ try {
     const low = dm.mx - 1, rows = ladder([low - 2, low - 1, low, low + 1, low + 2], 'bjc');
     const s = await processCity(city('Beijing'), feed(rows, { [low - 1]: 0.04, [low]: 0.90, [low + 1]: 0.03 }, R + 180), clkBeijing, p, 'sim-bj-contra', R + 180);
     assert.equal(s.decision, 'SKIP metar_contradiction');
+  });
+  await reset();
+  await scenario('newest METAR not ≥ 1 °C below the day max → metar_not_falling', async () => {
+    assert.ok(MIN_DROP > 0, 'metar_min_drop_c must be set (migration 007)');
+    const [dm] = await sql`SELECT max(temp_c)::int mx FROM sv2_metar WHERE icao = 'ZBAA' AND (obs_time AT TIME ZONE 'Asia/Shanghai')::date = ${clkBeijing.ymd}::date`;
+    const mx = dm.mx, rows = ladder([mx - 2, mx - 1, mx, mx + 1, mx + 2], 'bjf');
+    const pf = { ...p, metar_min_drop_c: 99 };          // impossible drop → must block whatever the real timeline shows
+    const s = await processCity(city('Beijing'), feed(rows, { [mx - 1]: 0.04, [mx]: 0.90, [mx + 1]: 0.03 }, R + 180), clkBeijing, pf, 'sim-bj-fall', R + 180);
+    assert.equal(s.decision, 'SKIP metar_not_falling');
   });
   await scenario('upper neighbour at 0.12 before 15:00 → next_bracket_high', async () => {
     const s = await processCity(city('Beijing'), feed(bj, { 8: 0.02, 9: 0.88, 10: 0.12 }, R + 180), { ...clkBeijing, hour: 14, minutes: 870 }, p, 'sim-bj-nb', R + 180);
