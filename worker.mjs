@@ -5,7 +5,7 @@
 // keep price history, run the gate chain inside the entry window, simulate buys/exits, resolve results.
 import { fileURLToPath } from 'node:url';
 import { sql, closeDb } from './lib/db.mjs';
-import { log } from './lib/log.mjs';
+import { log, describeError } from './lib/log.mjs';
 import { localClock, eventSlug, utcDay, hhmm } from './lib/clock.mjs';
 import { fetchLadder, fetchBooks, fetchResult, fetchWinnerLabel } from './lib/polymarket.mjs';
 import { fetchMetars, stationStats, metarPhase, dayMax } from './lib/metar.mjs';
@@ -186,7 +186,7 @@ async function cycle() {
   if (now - lastMetarAt > (active.length ? 60_000 : 600_000)) {
     try { await fetchMetars([...new Set(cities.map(c => c.icao))]); metarState.lastOkAt = Date.now(); lastMetarAt = now; }
     catch (e) {
-      log(`metar fetch failed: ${e.message}`);
+      log(`metar fetch failed: ${describeError(e)}`);
       // retry soon while a city is active (next attempt after METAR_RETRY_MS instead of a full interval)
       lastMetarAt = active.length ? now - 60_000 + METAR_RETRY_MS : now;
     }
@@ -249,7 +249,7 @@ await hist.load();
 log(`scalperv2 worker started: instance ${INSTANCE}, PAPER MODE (no order code)`);
 while (!stopping) {
   let wait = 60;
-  try { wait = await cycle(); } catch (e) { log(`cycle error: ${e.name}: ${String(e.message).slice(0, 300)}`); wait = 30; }
+  try { wait = await cycle(); } catch (e) { log(`cycle error: ${describeError(e)}`); wait = 30; }
   if (ONCE) break;
   for (let i = 0; i < wait && !stopping; i++) await sleep(1000);
 }
