@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { sql, closeDb } from './lib/db.mjs';
 import { log } from './lib/log.mjs';
 import { localClock, eventSlug, utcDay, hhmm } from './lib/clock.mjs';
-import { fetchLadder, fetchBooks, fetchResult } from './lib/polymarket.mjs';
+import { fetchLadder, fetchBooks, fetchResult, fetchWinnerLabel } from './lib/polymarket.mjs';
 import { fetchMetars, stationStats, metarPhase, dayMax } from './lib/metar.mjs';
 import { liveNowcast } from './lib/nowcast.mjs';
 import { History } from './lib/history.mjs';
@@ -160,9 +160,17 @@ async function resolvePositions() {
     if (!r?.winnerToken) continue;
     const win = r.winnerToken === pos.token_id;
     const pnl = pos.status === 'open' ? +((win ? Number(pos.shares) : 0) - Number(pos.cost)).toFixed(4) : pos.pnl;
-    await sql`UPDATE sv2_positions SET result = ${win ? 'win' : 'loss'}, resolved_at = now(), pnl = ${pnl},
+    // Winning bracket: our own on a win; on a loss read it from the event (filled in later below if not yet resolved there).
+    const winner = win ? pos.temp_label : await fetchWinnerLabel(pos.event_slug).catch(() => null);
+    await sql`UPDATE sv2_positions SET result = ${win ? 'win' : 'loss'}, resolved_at = now(), pnl = ${pnl}, winner_label = ${winner},
       status = CASE WHEN status = 'open' THEN 'resolved' ELSE status END WHERE id = ${pos.id}`;
-    log(`${pos.city} ${pos.ymd.toISOString().slice(0, 10)} ${pos.temp_label}: ${win ? 'WIN' : 'LOSS'} pnl ${pnl}`);
+    log(`${pos.city} ${pos.ymd.toISOString().slice(0, 10)} ${pos.temp_label}: ${win ? 'WIN' : `LOSS (Sieger ${winner ?? '?'})`} pnl ${pnl}`);
+  }
+  // Losses whose event winner was not known yet at resolution (last 7 days).
+  for (const pos of await sql`SELECT id, event_slug FROM sv2_positions WHERE instance = ${INSTANCE} AND result = 'loss'
+      AND winner_label IS NULL AND resolved_at > now() - interval '7 days'`) {
+    const winner = await fetchWinnerLabel(pos.event_slug).catch(() => null);
+    if (winner) await sql`UPDATE sv2_positions SET winner_label = ${winner} WHERE id = ${pos.id}`;
   }
 }
 
