@@ -10,6 +10,7 @@ import { localClock, eventSlug, utcDay, hhmm } from './lib/clock.mjs';
 import { fetchLadder, fetchBooks, fetchResult, fetchWinnerLabel } from './lib/polymarket.mjs';
 import { fetchMetars, stationStats, metarPhase, dayMax } from './lib/metar.mjs';
 import { liveNowcast } from './lib/nowcast.mjs';
+import { fetchForecast, dayForecast, inversionCheck } from './lib/forecast.mjs';
 import { History } from './lib/history.mjs';
 import { knifeGate, prePublicationRace } from './lib/knife.mjs';
 
@@ -24,6 +25,7 @@ const ladders = new Map();          // slug → { at, data }
 const lastDecision = new Map();     // event slug → { id, reason }
 const stats = new Map();            // icao → station stats
 let lastMetarAt = 0, lastStatsAt = 0, lastResolveAt = 0, lastPruneAt = 0;
+const lastForecastAt = new Map();   // icao → ms of last successful forecast fetch
 // Last successful METAR fetch (user decision 2026-12-05): no buy unless it is ≤ METAR_FRESH_MS old, so an outage of
 // aviationweather.gov never lets the bot buy without knowing the newest report. Failed fetch → retry after 15 s in a window.
 export const metarState = { lastOkAt: 0 };   // exported so test/sim.mjs can set it
@@ -132,6 +134,20 @@ async function processCity(city, rows, clk, p, slug, ts) {
   const minDrop = Number(p.metar_min_drop_c ?? 0);
   if (minDrop > 0 && leader.kind !== 'above' && dm.maxC != null && dm.lastC != null && dm.lastC > dm.maxC - minDrop)
     return skip('metar_not_falling', { day_max_c: dm.maxC, last_c: dm.lastC, min_drop_c: minDrop });
+  // Inversion gate (user 2026-12-07; Munich −3°C lost 2026-12-06 on a fog/inversion day, −4..−3 all day, one −2 at 17:50):
+  // per city (sv2_cities.inversion_gate). No buy when the forecast keeps the rest of the day at the max level (head ≥ 0) and the
+  // day range since 06:00 is ≤ inversion_max_range_c. Munich winters 2022–26: such days won only ~70 % (break-even ≈ 92 %);
+  // in the Nov 2026 in-band ladders it blocked 1 of 9 wins (research/forecast-gate.mjs, research/forecast-band.mjs).
+  if (city.inversion_gate && leader.kind !== 'above') {
+    const fc = await dayForecast(city.icao, ymd);
+    const maxAgeMin = Number(p.forecast_max_age_min ?? 180);
+    if (!fc || Date.now() - fc.fetchedAt.getTime() > maxAgeMin * 60_000)
+      return skip('forecast_unavailable', { fetched_at: fc?.fetchedAt ?? null, max_age_min: maxAgeMin });
+    const inv = inversionCheck({ temps: fc.temps, minutes: clk.minutes, maxC: dm.maxC, lastC: dm.lastC, min6C: dm.min6C });
+    if (inv.head == null) return skip('forecast_unavailable', { why: 'no forecast for the rest of the day' });
+    if (inv.head >= 0 && inv.range != null && inv.range <= Number(p.inversion_max_range_c ?? 1))
+      return skip('inversion_flat', { ...inv, day_max_c: dm.maxC, last_c: dm.lastC, min6_c: dm.min6C, max_range_c: p.inversion_max_range_c });
+  }
   if (phase.phase === 'hard') return skip('metar_hard_block', { why: phase.why, min_from_obs: phase.minFromObs });
   if (phase.phase === 'pre') {
     const race = prePublicationRace(rows, hist, p);
@@ -146,7 +162,7 @@ async function processCity(city, rows, clk, p, slug, ts) {
   if (cost > risk.room + 1e-9) return skip('risk_balance_cap', { room: risk.room, cost });
 
   // Paper BUY: FOK at best ask rounded up to the cent, fixed size.
-  const gates = { knife: kn.detail, metar: { phase: phase.phase, min_from_obs: phase.minFromObs, day_max_c: dm.maxC, last_c: dm.lastC, published: phase.published ?? null },
+  const gates = { knife: kn.detail, metar: { phase: phase.phase, min_from_obs: phase.minFromObs, day_max_c: dm.maxC, last_c: dm.lastC, min6_c: dm.min6C, published: phase.published ?? null },
     risk, book: { ask: leader.ask, depth: leader.depth, bid: leader.bid } };
   const ins = await sql`INSERT INTO sv2_positions (instance, dry_run, city, ymd, event_slug, market_slug, condition_id, token_id, temp_label, temp_c,
       bracket_kind, entry_price, shares, cost, metar_phase, min_from_obs, gates, nowcast_p, nowcast)
@@ -197,6 +213,11 @@ async function cycle() {
       // retry soon while a city is active (next attempt after METAR_RETRY_MS instead of a full interval)
       lastMetarAt = active.length ? now - 60_000 + METAR_RETRY_MS : now;
     }
+  }
+  // Forecast for cities with the inversion gate: hourly while active; a failed fetch is retried after 5 min (gate blocks when stale).
+  for (const { c } of active) if (c.inversion_gate && now - (lastForecastAt.get(c.icao) ?? 0) > 3600_000) {
+    try { await fetchForecast(c); lastForecastAt.set(c.icao, now); }
+    catch (e) { log(`forecast fetch failed ${c.city}: ${describeError(e)}`); lastForecastAt.set(c.icao, now - 3600_000 + 300_000); }
   }
   if (now - lastStatsAt > 600_000) { for (const c of cities) stats.set(c.icao, await stationStats(c.icao)); lastStatsAt = now; }
 

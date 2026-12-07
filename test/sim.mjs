@@ -7,6 +7,7 @@ import { sql, closeDb } from '../lib/db.mjs';
 import { processCity, hist, stats, loadConfig, metarState } from '../worker.mjs';
 import { prePublicationRace } from '../lib/knife.mjs';
 import { stationStats } from '../lib/metar.mjs';
+import { inversionCheck } from '../lib/forecast.mjs';
 
 // Keep synthetic BUY/EXIT lines out of the real worker log.
 process.env.SV2_LOG_FILE ||= '/mnt/abf24/logs/vps-debian13/scalperv2-sim.log';
@@ -99,6 +100,40 @@ try {
     const s = await processCity(city('Beijing'), feed(rows, { [mx - 1]: 0.04, [mx]: 0.90, [mx + 1]: 0.03 }, R + 180), clkBeijing, pf, 'sim-bj-fall', R + 180);
     assert.equal(s.decision, 'SKIP metar_not_falling');
   });
+  // Inversion gate: synthetic ZBAA forecast rows (removed in finally); range limit 99 so the real METAR day does not matter.
+  const setFc = (f, fetched = new Date()) => sql`INSERT INTO sv2_forecast ${sql(Array.from({ length: 24 }, (_, h) =>
+      ({ icao: 'ZBAA', ymd: clkBeijing.ymd, hour: h, temp_c: f(h), fetched_at: fetched })))}
+    ON CONFLICT (icao, ymd, hour) DO UPDATE SET temp_c = EXCLUDED.temp_c, fetched_at = EXCLUDED.fetched_at`;
+  const invCity = () => ({ ...city('Beijing'), inversion_gate: true }), pInv = { ...p, inversion_max_range_c: 99 };
+  const invRun = async tag => {
+    const [dm] = await sql`SELECT max(temp_c)::int mx FROM sv2_metar WHERE icao = 'ZBAA' AND (obs_time AT TIME ZONE 'Asia/Shanghai')::date = ${clkBeijing.ymd}::date`;
+    const mx = dm.mx, rows = ladder([mx - 2, mx - 1, mx, mx + 1, mx + 2], tag);
+    return processCity(invCity(), feed(rows, { [mx - 1]: 0.04, [mx]: 0.90, [mx + 1]: 0.03 }, R + 180), clkBeijing, pInv, `sim-bj-${tag}`, R + 180);
+  };
+  await scenario('inversion check: Munich 2026-12-06 16:27 (real forecast) → head ≥ 0, range 1', async () => {
+    const temps = [-4, -4, -4, -4, -4, -4, -4, -4, -3.9, -3.9, -3.6, -3.3, -2.8, -2.5, -2.3, -2.7, -2.8, -2.9, -2.9, -2.8, -2.7, -2.7, -2.8, -2.8];
+    const r = inversionCheck({ temps, minutes: 16 * 60 + 27, maxC: -3, lastC: -3, min6C: -4 });
+    assert.ok(r.head >= 0, `head ${r.head}`); assert.equal(r.range, 1);
+  });
+  await reset();
+  await scenario('inversion gate: forecast stays warm for the rest of the day → inversion_flat', async () => {
+    await setFc(h => h * 2);
+    const s = await invRun('inv1');
+    assert.equal(s.decision, 'SKIP inversion_flat');
+  });
+  await reset();
+  await scenario('inversion gate: forecast cools in the evening → not blocked by it', async () => {
+    await setFc(h => -10 * h);
+    const s = await invRun('inv2');
+    assert.ok(!['SKIP inversion_flat', 'SKIP forecast_unavailable'].includes(s.decision), s.decision);
+  });
+  await reset();
+  await scenario('inversion gate: forecast older than 3 h → forecast_unavailable', async () => {
+    await setFc(h => -10 * h, new Date(Date.now() - 4 * 3600_000));
+    const s = await invRun('inv3');
+    assert.equal(s.decision, 'SKIP forecast_unavailable');
+  });
+  await sql`DELETE FROM sv2_forecast WHERE icao = 'ZBAA'`;
   await scenario('upper neighbour at 0.12 before 15:00 → next_bracket_high', async () => {
     const s = await processCity(city('Beijing'), feed(bj, { 8: 0.02, 9: 0.88, 10: 0.12 }, R + 180), { ...clkBeijing, hour: 14, minutes: 870 }, p, 'sim-bj-nb', R + 180);
     assert.equal(s.decision, 'SKIP next_bracket_high');
@@ -125,6 +160,7 @@ try {
 } finally {
   await sql`DELETE FROM sv2_positions WHERE instance = 'test-bs'`;
   await sql`DELETE FROM sv2_decisions WHERE instance = 'test-bs'`;
+  await sql`DELETE FROM sv2_forecast WHERE icao = 'ZBAA'`;   // synthetic rows of the inversion scenarios (ZBAA has no live gate)
   await sql`DELETE FROM sv2_collapses WHERE instance = 'test-bs'`;
   console.log(results.join('\n'));
   await closeDb();
